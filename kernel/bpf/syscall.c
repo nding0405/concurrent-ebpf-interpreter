@@ -3,6 +3,9 @@
  */
 #include <crypto/sha2.h>
 #include <linux/bpf.h>
+#ifdef VBPF_VM_CAPTURE
+#include <trace/events/bpf_interpreter.h>
+#endif
 #include <linux/bpf-cgroup.h>
 #include <linux/bpf_trace.h>
 #include <linux/bpf_lirc.h>
@@ -5173,6 +5176,9 @@ static int bpf_prog_get_info_by_fd(struct file *file,
 	int err;
 
 	len = offsetofend(struct bpf_prog_info, attach_btf_id);
+#ifdef VBPF_VM_CAPTURE
+	len = offsetofend(struct bpf_prog_info, vbpf_raw_insns);
+#endif
 	err = bpf_check_uarg_tail_zero(USER_BPFPTR(uinfo), len, info_len);
 	if (err)
 		return err;
@@ -5235,6 +5241,17 @@ static int bpf_prog_get_info_by_fd(struct file *file,
 
 	ulen = info.xlated_prog_len;
 	info.xlated_prog_len = bpf_prog_insn_size(prog);
+#ifdef VBPF_VM_CAPTURE
+	if (info.vbpf_raw_insns) {
+		if (!capable(CAP_SYS_ADMIN) || !bpf_dump_raw_ok(file->f_cred))
+			return -EPERM;
+		if (prog->jited || bpf_prog_is_offloaded(prog->aux))
+			return -EINVAL;
+		if (copy_to_user(u64_to_user_ptr(info.vbpf_raw_insns), prog->insnsi,
+				 min(ulen, info.xlated_prog_len)))
+			return -EFAULT;
+	}
+#endif
 	if (info.xlated_prog_len && ulen) {
 		struct bpf_insn *insns_sanitized;
 		bool fault;
@@ -5479,6 +5496,14 @@ static int bpf_map_get_info_by_fd(struct file *file,
 	info.max_entries = map->max_entries;
 	info.map_flags = map->map_flags;
 	info.map_extra = map->map_extra;
+#ifdef VBPF_VM_CAPTURE
+	if (map->map_type == BPF_MAP_TYPE_ARRAY && trace_bpf_test_array_layout_enabled()) {
+		const struct bpf_array *array = container_of(map, struct bpf_array, map);
+
+		trace_bpf_test_array_layout(map->id, (unsigned long)&array->value[0],
+					    array->elem_size, map->btf_value_type_id);
+	}
+#endif
 	memcpy(info.name, map->name, sizeof(map->name));
 
 	if (map->btf) {
@@ -6279,7 +6304,6 @@ static int bpf_prog_bind_map(union bpf_attr *attr)
 
 	prog->aux->used_map_cnt++;
 	prog->aux->used_maps = used_maps_new;
-
 	kfree(used_maps_old);
 
 out_unlock:

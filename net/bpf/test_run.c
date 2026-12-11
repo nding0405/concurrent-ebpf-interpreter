@@ -25,6 +25,10 @@
 #include <net/xdp.h>
 #include <net/netfilter/nf_bpf_link.h>
 
+#ifdef VBPF_VM_CAPTURE
+#include <trace/events/bpf_interpreter.h>
+#endif
+
 #define CREATE_TRACE_POINTS
 #include <trace/events/bpf_test_run.h>
 
@@ -1224,6 +1228,20 @@ int bpf_prog_test_run_skb(struct bpf_prog *prog, const union bpf_attr *kattr,
 	}
 
 	ret = bpf_test_run(prog, skb, repeat, &retval, &duration, false);
+#ifdef VBPF_VM_CAPTURE
+	if (!ret && prog->type == BPF_PROG_TYPE_SOCKET_FILTER && trace_bpf_test_packet_segment_enabled()) {
+		u32 offset = skb_headlen(skb);
+		int i;
+
+		trace_bpf_test_packet_segment(sizeof(*skb), 0, offset);
+		for (i = 0; i < skb_shinfo(skb)->nr_frags; i++) {
+			u32 size = skb_frag_size(&skb_shinfo(skb)->frags[i]);
+
+			trace_bpf_test_packet_segment(sizeof(*skb), offset, size);
+			offset += size;
+		}
+	}
+#endif
 	if (ret)
 		goto out;
 	if (!is_l2) {

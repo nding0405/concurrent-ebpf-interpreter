@@ -23,6 +23,7 @@
 #include <linux/sched/signal.h>
 #include <linux/skbuff.h>
 #include <linux/static_call.h>
+#include <linux/timekeeping.h>
 #include <linux/vmalloc.h>
 #include <linux/prandom.h>
 #include <linux/bpf.h>
@@ -46,6 +47,12 @@
 
 #include <asm/barrier.h>
 #include <linux/unaligned.h>
+
+#ifndef CONFIG_BPF_JIT_ALWAYS_ON
+#define CREATE_TRACE_POINTS
+#include <trace/events/bpf_interpreter.h>
+#undef CREATE_TRACE_POINTS
+#endif
 
 /* Registers */
 #define BPF_R0	regs[BPF_REG_0]
@@ -1853,6 +1860,76 @@ bool bpf_opcode_in_insntable(u8 code)
 }
 
 #ifndef CONFIG_BPF_JIT_ALWAYS_ON
+#define BUF_SIZE 8
+struct bpf_interp_batch {
+	struct bpf_interp_record records[BUF_SIZE];
+	/* How many records are ready. */
+	unsigned int count;
+};
+
+/* This is used to record the effect of a memory access instruction. */
+struct bpf_interp_effect {
+	unsigned long address;
+	u64 value;
+	u32 size;
+	bool write;
+};
+
+/* Check whether this a private memory access.
+ * The private memory includes: stack, context, and packet. */
+static bool bpf_interp_private(unsigned long address, const void *stack, u32 stack_size,
+			       const struct xdp_buff *xdp)
+{
+	if (address - (unsigned long)stack < stack_size)
+		return true;
+	return xdp && (address - (unsigned long)xdp < sizeof(*xdp) ||
+		       (address >= (unsigned long)xdp->data &&
+			address < (unsigned long)xdp->data_end));
+}
+
+/**
+ * bpf_interp_trace: Record the trace. It will be recorded after every instruction.
+ * Also, if it is a shared memory access, we also record the effect.
+ * @batch: Records waiting to be written.
+ * @insn: Instruction just ran.
+ * @before: Timestamp taken before @insn.
+ * @regs: BPF registers for the exit snapshot.
+ * @stack: Start of the allocated interpreter stack.
+ * @stack_size: Number of bytes in the BPF stack.
+ * @xdp: XDP context for the exit snapshot.
+ * @effect: Memory access performed by @insn, if any.
+ */
+static void bpf_interp_trace(struct bpf_interp_batch *batch,
+			     const struct bpf_insn *insn, u64 before,
+			     const u64 *regs, const void *stack, unsigned int stack_size,
+			     const struct xdp_buff *xdp,
+			     const struct bpf_interp_effect *effect)
+{
+	u64 after = ktime_get_raw_fast_ns();
+	u64 inst = get_unaligned((const u64 *)insn);
+	bool exiting = insn->code == (BPF_JMP | BPF_EXIT);
+
+	batch->records[batch->count++] = (struct bpf_interp_record) {
+		.inst = inst,
+		.before = before,
+		.after = after,
+	};
+	// If it is a shared memory, record the effect.
+	if (effect->size && trace_bpf_interp_shared_enabled() &&
+	    !bpf_interp_private(effect->address, stack, stack_size, xdp))
+		trace_bpf_interp_shared(inst, before, after, effect->address,
+					effect->size, effect->value, effect->write);
+
+	/* Write when full. On EXIT, write the last batch and a snapshot. */
+	if (batch->count == BUF_SIZE || exiting) {
+		trace_bpf_interp_insn(batch->records, batch->count);
+		batch->count = 0;
+		if (exiting)
+			trace_bpf_interp_exit(after, (unsigned long)insn, regs, stack,
+					      stack_size, xdp);
+	}
+}
+
 /* Absolute value of s32 without undefined behavior for S32_MIN */
 static u32 abs_s32(s32 x)
 {
@@ -1866,12 +1943,16 @@ static u64 (*interpreters_args[])(u64 r1, u64 r2, u64 r3, u64 r4, u64 r5,
  *	___bpf_prog_run - run eBPF program on a given context
  *	@regs: is the array of MAX_BPF_EXT_REG eBPF pseudo-registers
  *	@insn: is the array of eBPF instructions
+ *	@stack: Start of the allocated interpreter stack
+ *	@stack_size: Number of bytes in the current BPF stack
  *
  * Decode and execute eBPF instructions.
  *
  * Return: whatever value is in %BPF_R0 at program exit
  */
-static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn)
+static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn,
+			  void *stack, unsigned int stack_size,
+			  const struct xdp_buff *xdp)
 {
 #define BPF_INSN_2_LBL(x, y)    [BPF_##x | BPF_##y] = &&x##_##y
 #define BPF_INSN_3_LBL(x, y, z) [BPF_##x | BPF_##y | BPF_##z] = &&x##_##y##_##z
@@ -1893,12 +1974,24 @@ static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn)
 	};
 #undef BPF_INSN_3_LBL
 #undef BPF_INSN_2_LBL
+	const struct bpf_insn *trace_insn;
+	struct bpf_interp_effect effect;
+	struct bpf_interp_batch trace_batch;
 	u32 tail_call_cnt = 0;
+	u64 before;
 
-#define CONT	 ({ insn++; goto select_insn; })
-#define CONT_JMP ({ insn++; goto select_insn; })
+	trace_batch.count = 0;
+
+#define TRACE_AFTER() bpf_interp_trace(&trace_batch, trace_insn, before, \
+				       regs, stack, stack_size, xdp, &effect)
+#define CONT	 ({ TRACE_AFTER(); insn++; goto select_insn; })
+#define CONT_JMP CONT
 
 select_insn:
+	trace_insn = insn;
+	// no effect by default, if it is a shared mem access, we will set it to a positive number later
+	effect.size = 0;
+	before = ktime_get_raw_fast_ns();
 	goto *jumptable[insn->code];
 
 	/* Explicitly mask the register-based shift amounts with 63 or 31
@@ -2167,6 +2260,8 @@ select_insn:
 						       BPF_R4, BPF_R5);
 		CONT;
 
+	// This is used for BPF-to-BPF calls, the helper / kfuncs go into
+	// `JMP_CALL`.
 	JMP_CALL_ARGS:
 		BPF_R0 = interpreters_args[insn->off](BPF_R1, BPF_R2, BPF_R3,
 						      BPF_R4, BPF_R5,
@@ -2197,6 +2292,7 @@ select_insn:
 		 * where arg1_type is ARG_PTR_TO_CTX.
 		 */
 		insn = prog->insnsi;
+		TRACE_AFTER();
 		goto select_insn;
 out:
 		CONT;
@@ -2208,6 +2304,7 @@ out:
 		insn += insn->imm;
 		CONT;
 	JMP_EXIT:
+		TRACE_AFTER();
 		return BPF_R0;
 	/* JMP */
 #define COND_JMP(SIGN, OPCODE, CMP_OP)				\
@@ -2261,15 +2358,26 @@ out:
 		 */
 		barrier_nospec();
 		CONT;
+#define SAVE_ACCESS(WRITE, SIZE, VALUE) do {				\
+	effect.size = sizeof(SIZE);					\
+	effect.value = (u64)(SIZE)(VALUE);				\
+	effect.write = WRITE;					\
+} while (0)
 #define LDST(SIZEOP, SIZE)						\
 	STX_MEM_##SIZEOP:						\
-		*(SIZE *)(unsigned long) (DST + insn->off) = SRC;	\
+		effect.address = (unsigned long)(DST + insn->off);	\
+		*(SIZE *)effect.address = SRC;				\
+		SAVE_ACCESS(true, SIZE, SRC);				\
 		CONT;							\
 	ST_MEM_##SIZEOP:						\
-		*(SIZE *)(unsigned long) (DST + insn->off) = IMM;	\
+		effect.address = (unsigned long)(DST + insn->off);	\
+		*(SIZE *)effect.address = IMM;				\
+		SAVE_ACCESS(true, SIZE, IMM);				\
 		CONT;							\
 	LDX_MEM_##SIZEOP:						\
-		DST = *(SIZE *)(unsigned long) (SRC + insn->off);	\
+		effect.address = (unsigned long)(SRC + insn->off);	\
+		DST = *(SIZE *)effect.address;				\
+		SAVE_ACCESS(false, SIZE, DST);				\
 		CONT;							\
 	LDX_PROBE_MEM_##SIZEOP:						\
 		bpf_probe_read_kernel_common(&DST, sizeof(SIZE),	\
@@ -2277,15 +2385,18 @@ out:
 		DST = *((SIZE *)&DST);					\
 		CONT;
 
+	// Generate 16 handlers.
 	LDST(B,   u8)
 	LDST(H,  u16)
 	LDST(W,  u32)
 	LDST(DW, u64)
 #undef LDST
 
-#define LDSX(SIZEOP, SIZE)						\
+#define LDSX(SIZEOP, SIZE, RAW)					\
 	LDX_MEMSX_##SIZEOP:						\
-		DST = *(SIZE *)(unsigned long) (SRC + insn->off);	\
+		effect.address = (unsigned long)(SRC + insn->off);	\
+		DST = *(SIZE *)effect.address;				\
+		SAVE_ACCESS(false, RAW, DST);				\
 		CONT;							\
 	LDX_PROBE_MEMSX_##SIZEOP:					\
 		bpf_probe_read_kernel_common(&DST, sizeof(SIZE),		\
@@ -2293,10 +2404,11 @@ out:
 		DST = *((SIZE *)&DST);					\
 		CONT;
 
-	LDSX(B,   s8)
-	LDSX(H,  s16)
-	LDSX(W,  s32)
+	LDSX(B,   s8,  u8)
+	LDSX(H,  s16, u16)
+	LDSX(W,  s32, u32)
 #undef LDSX
+#undef SAVE_ACCESS
 
 #define ATOMIC_ALU_OP(BOP, KOP)						\
 		case BOP:						\
@@ -2424,11 +2536,13 @@ static unsigned int PROG_NAME(stack_size)(const void *ctx, const struct bpf_insn
 { \
 	u64 stack[stack_size / sizeof(u64)]; \
 	u64 regs[MAX_BPF_EXT_REG] = {}; \
+	const struct bpf_prog *prog = container_of_const(insn, struct bpf_prog, insnsi[0]); \
 \
 	kmsan_unpoison_memory(stack, sizeof(stack)); \
 	FP = (u64) (unsigned long) &stack[ARRAY_SIZE(stack)]; \
 	ARG1 = (u64) (unsigned long) ctx; \
-	return ___bpf_prog_run(regs, insn); \
+	return ___bpf_prog_run(regs, insn, stack, sizeof(stack), \
+		prog->type == BPF_PROG_TYPE_XDP ? ctx : NULL); \
 }
 
 #define PROG_NAME_ARGS(stack_size) __bpf_prog_run_args##stack_size
@@ -2446,7 +2560,7 @@ static u64 PROG_NAME_ARGS(stack_size)(u64 r1, u64 r2, u64 r3, u64 r4, u64 r5, \
 	BPF_R3 = r3; \
 	BPF_R4 = r4; \
 	BPF_R5 = r5; \
-	return ___bpf_prog_run(regs, insn); \
+	return ___bpf_prog_run(regs, insn, stack, sizeof(stack), NULL); \
 }
 
 #define EVAL1(FN, X) FN(X)

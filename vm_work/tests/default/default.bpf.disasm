@@ -1,0 +1,9 @@
+
+default.bpf.o:	file format elf64-bpf
+
+Disassembly of section socket:
+
+0000000000000000 <default_program>:
+; 	return 42;
+       0:	r0 = 0x2a
+       1:	exit

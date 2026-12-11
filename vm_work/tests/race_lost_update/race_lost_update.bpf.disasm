@@ -1,0 +1,31 @@
+
+race_lost_update.bpf.o:	file format elf64-bpf
+
+Disassembly of section xdp:
+
+0000000000000000 <lost_update>:
+; {
+       0:	r0 = 0x0
+; 	__u8 *data_end = (void *)(long)ctx->data_end;
+       1:	r2 = *(u32 *)(r1 + 0x4)
+; 	__u8 *data = (void *)(long)ctx->data;
+       2:	r1 = *(u32 *)(r1 + 0x0)
+; 	if (data + 2 > data_end)
+       3:	r3 = r1
+       4:	r3 += 0x2
+       5:	if r3 > r2 goto +0x8 <LBB0_2>
+; 	before = counter;
+       6:	r2 = 0x0 ll
+		0000000000000030:  R_BPF_64_64	counter
+       8:	r3 = *(u64 *)(r2 + 0x0)
+; 	counter = before + 1;
+       9:	r4 = r3
+      10:	r4 += 0x1
+      11:	*(u64 *)(r2 + 0x0) = r4
+; 	data[1] = (__u8)before;
+      12:	*(u8 *)(r1 + 0x1) = r3
+      13:	r0 = 0x2
+
+0000000000000070 <LBB0_2>:
+; }
+      14:	exit

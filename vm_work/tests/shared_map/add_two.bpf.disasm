@@ -1,0 +1,26 @@
+
+add_two.bpf.o:	file format elf64-bpf
+
+Disassembly of section xdp:
+
+0000000000000000 <add_two>:
+; {
+       0:	r1 = 0x0
+; 	__u32 key = 0;
+       1:	*(u32 *)(r10 - 0x4) = r1
+       2:	r2 = r10
+       3:	r2 += -0x4
+; 	__u64 *value = bpf_map_lookup_elem(&counter, &key);
+       4:	r1 = 0x0 ll
+		0000000000000020:  R_BPF_64_64	counter
+       6:	call 0x1
+; 	if (value)
+       7:	if r0 == 0x0 goto +0x2 <LBB0_2>
+       8:	r1 = 0x2
+; 		__sync_fetch_and_add(value, 2);
+       9:	lock *(u64 *)(r0 + 0x0) += r1
+
+0000000000000050 <LBB0_2>:
+; 	return XDP_PASS;
+      10:	r0 = 0x2
+      11:	exit

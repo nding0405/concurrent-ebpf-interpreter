@@ -1,0 +1,98 @@
+
+race_mixed_width.bpf.o:	file format elf64-bpf
+
+Disassembly of section xdp:
+
+0000000000000000 <mixed_width>:
+; {
+       0:	r0 = 0x0
+; 	__u8 *data_end = (void *)(long)ctx->data_end;
+       1:	r2 = *(u32 *)(r1 + 0x4)
+; 	__u8 *data = (void *)(long)ctx->data;
+       2:	r1 = *(u32 *)(r1 + 0x0)
+; 	if (data + 16 > data_end)
+       3:	r3 = r1
+       4:	r3 += 0x10
+       5:	if r3 > r2 goto +0x38 <LBB0_9>
+; 	id = data[0];
+       6:	r2 = *(u8 *)(r1 + 0x0)
+; 	if (role == 0)
+       7:	r3 = r2
+       8:	r3 &= 0x3
+       9:	if r3 == 0x2 goto +0xd <LBB0_6>
+      10:	if r3 == 0x1 goto +0x8 <LBB0_5>
+      11:	if r3 != 0x0 goto +0x12 <LBB0_7>
+      12:	r3 = 0x101010101010101 ll
+; 		cell.qword = 0x0101010101010101ULL * id;
+      14:	r2 *= r3
+      15:	r3 = 0x0 ll
+		0000000000000078:  R_BPF_64_64	cell
+      17:	*(u64 *)(r3 + 0x0) = r2
+      18:	goto +0x12 <LBB0_8>
+
+0000000000000098 <LBB0_5>:
+; 		cell.bytes[0] = id;
+      19:	r3 = 0x0 ll
+		0000000000000098:  R_BPF_64_64	cell
+      21:	*(u8 *)(r3 + 0x0) = r2
+      22:	goto +0xe <LBB0_8>
+
+00000000000000b8 <LBB0_6>:
+; 		cell.halves[1] = ((__u16)id << 8) | id;
+      23:	r3 = r2
+      24:	r3 <<= 0x8
+      25:	r3 |= r2
+      26:	r2 = 0x0 ll
+		00000000000000d0:  R_BPF_64_64	cell
+      28:	*(u16 *)(r2 + 0x2) = r3
+      29:	goto +0x7 <LBB0_8>
+
+00000000000000f0 <LBB0_7>:
+; 		cell.words[1] = ((__u32)id << 24) | 0x005a5a00U | id;
+      30:	r3 = r2
+      31:	r3 <<= 0x18
+      32:	r3 |= r2
+      33:	r3 |= 0x5a5a00
+      34:	r2 = 0x0 ll
+		0000000000000110:  R_BPF_64_64	cell
+      36:	*(u32 *)(r2 + 0x4) = r3
+
+0000000000000128 <LBB0_8>:
+; 	snapshot = cell.qword;
+      37:	r2 = 0x0 ll
+		0000000000000128:  R_BPF_64_64	cell
+      39:	r2 = *(u64 *)(r2 + 0x0)
+; 	data[15] = (__u8)(snapshot >> 56);
+      40:	r3 = r2
+      41:	r3 >>= 0x38
+      42:	*(u8 *)(r1 + 0xf) = r3
+; 	data[14] = (__u8)(snapshot >> 48);
+      43:	r3 = r2
+      44:	r3 >>= 0x30
+      45:	*(u8 *)(r1 + 0xe) = r3
+; 	data[13] = (__u8)(snapshot >> 40);
+      46:	r3 = r2
+      47:	r3 >>= 0x28
+      48:	*(u8 *)(r1 + 0xd) = r3
+; 	data[12] = (__u8)(snapshot >> 32);
+      49:	r3 = r2
+      50:	r3 >>= 0x20
+      51:	*(u8 *)(r1 + 0xc) = r3
+; 	data[11] = (__u8)(snapshot >> 24);
+      52:	r3 = r2
+      53:	r3 >>= 0x18
+      54:	*(u8 *)(r1 + 0xb) = r3
+; 	data[10] = (__u8)(snapshot >> 16);
+      55:	r3 = r2
+      56:	r3 >>= 0x10
+      57:	*(u8 *)(r1 + 0xa) = r3
+; 	data[8] = (__u8)snapshot;
+      58:	*(u8 *)(r1 + 0x8) = r2
+; 	data[9] = (__u8)(snapshot >> 8);
+      59:	r2 >>= 0x8
+      60:	*(u8 *)(r1 + 0x9) = r2
+      61:	r0 = 0x2
+
+00000000000001f0 <LBB0_9>:
+; }
+      62:	exit

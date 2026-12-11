@@ -1,0 +1,60 @@
+
+race_snapshot.bpf.o:	file format elf64-bpf
+
+Disassembly of section xdp:
+
+0000000000000000 <snapshot>:
+; {
+       0:	r0 = 0x0
+; 	__u8 *data_end = (void *)(long)ctx->data_end;
+       1:	r3 = *(u32 *)(r1 + 0x4)
+; 	__u8 *data = (void *)(long)ctx->data;
+       2:	r2 = *(u32 *)(r1 + 0x0)
+; 	if (data + 4 > data_end)
+       3:	r1 = r2
+       4:	r1 += 0x4
+       5:	if r1 > r3 goto +0x19 <LBB0_5>
+; 	id = data[0];
+       6:	r4 = *(u8 *)(r2 + 0x0)
+       7:	r1 = 0x0 ll
+		0000000000000038:  R_BPF_64_64	version
+       9:	r3 = *(u64 *)(r1 + 0x0)
+; 	id = data[0];
+      10:	r5 = r4
+      11:	r5 <<= 0x38
+      12:	r5 s>>= 0x38
+; 	if (id & 0x80) {
+      13:	if r5 s> -0x1 goto +0x8 <LBB0_3>
+; 		value = payload;
+      14:	r4 = 0x0 ll
+		0000000000000070:  R_BPF_64_64	payload
+      16:	r4 = *(u64 *)(r4 + 0x0)
+; 		last = version;
+      17:	r1 = *(u64 *)(r1 + 0x0)
+; 		data[3] = (__u8)last;
+      18:	*(u8 *)(r2 + 0x3) = r1
+; 		data[2] = (__u8)value;
+      19:	*(u8 *)(r2 + 0x2) = r4
+; 		data[1] = (__u8)first;
+      20:	*(u8 *)(r2 + 0x1) = r3
+      21:	goto +0x8 <LBB0_4>
+
+00000000000000b0 <LBB0_3>:
+; 		version = version + 1;
+      22:	r3 += 0x1
+      23:	*(u64 *)(r1 + 0x0) = r3
+; 		payload = id;
+      24:	r2 = 0x0 ll
+		00000000000000c0:  R_BPF_64_64	payload
+      26:	*(u64 *)(r2 + 0x0) = r4
+; 		version = version + 1;
+      27:	r2 = *(u64 *)(r1 + 0x0)
+      28:	r2 += 0x1
+      29:	*(u64 *)(r1 + 0x0) = r2
+
+00000000000000f0 <LBB0_4>:
+      30:	r0 = 0x2
+
+00000000000000f8 <LBB0_5>:
+; }
+      31:	exit

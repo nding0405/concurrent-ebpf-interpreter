@@ -1,0 +1,42 @@
+
+race_store_buffer.bpf.o:	file format elf64-bpf
+
+Disassembly of section xdp:
+
+0000000000000000 <store_buffer>:
+; {
+       0:	r0 = 0x0
+; 	__u8 *data_end = (void *)(long)ctx->data_end;
+       1:	r2 = *(u32 *)(r1 + 0x4)
+; 	__u8 *data = (void *)(long)ctx->data;
+       2:	r1 = *(u32 *)(r1 + 0x0)
+; 	if (data + 2 > data_end)
+       3:	r3 = r1
+       4:	r3 += 0x2
+       5:	if r3 > r2 goto +0x10 <LBB0_6>
+; 	if (data[0] == 0) {
+       6:	r3 = *(u8 *)(r1 + 0x0)
+       7:	r2 = 0x0 ll
+		0000000000000038:  R_BPF_64_64	y
+       9:	r4 = 0x0 ll
+		0000000000000048:  R_BPF_64_64	x
+      11:	if r3 == 0x0 goto +0x2 <LBB0_3>
+      12:	r4 = 0x0 ll
+		0000000000000060:  R_BPF_64_64	y
+
+0000000000000070 <LBB0_3>:
+      14:	r5 = 0x1
+      15:	*(u64 *)(r4 + 0x0) = r5
+      16:	if r3 == 0x0 goto +0x2 <LBB0_5>
+      17:	r2 = 0x0 ll
+		0000000000000088:  R_BPF_64_64	x
+
+0000000000000098 <LBB0_5>:
+      19:	r2 = *(u64 *)(r2 + 0x0)
+; 	data[1] = (__u8)observed;
+      20:	*(u8 *)(r1 + 0x1) = r2
+      21:	r0 = 0x2
+
+00000000000000b0 <LBB0_6>:
+; }
+      22:	exit

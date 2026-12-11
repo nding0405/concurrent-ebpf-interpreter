@@ -1,0 +1,37 @@
+
+race_election.bpf.o:	file format elf64-bpf
+
+Disassembly of section xdp:
+
+0000000000000000 <elect>:
+; {
+       0:	r0 = 0x0
+; 	__u8 *data_end = (void *)(long)ctx->data_end;
+       1:	r2 = *(u32 *)(r1 + 0x4)
+; 	__u8 *data = (void *)(long)ctx->data;
+       2:	r1 = *(u32 *)(r1 + 0x0)
+; 	if (data + 3 > data_end)
+       3:	r3 = r1
+       4:	r3 += 0x3
+       5:	if r3 > r2 goto +0xa <LBB0_4>
+; 	seen = winner;
+       6:	r2 = 0x0 ll
+		0000000000000030:  R_BPF_64_64	winner
+       8:	r3 = *(u64 *)(r2 + 0x0)
+; 	if (seen == 0)
+       9:	if r3 != 0x0 goto +0x2 <LBB0_3>
+; 		winner = data[0];
+      10:	r4 = *(u8 *)(r1 + 0x0)
+      11:	*(u64 *)(r2 + 0x0) = r4
+
+0000000000000060 <LBB0_3>:
+; 	data[1] = (__u8)seen;
+      12:	*(u8 *)(r1 + 0x1) = r3
+; 	data[2] = (__u8)winner;
+      13:	r2 = *(u64 *)(r2 + 0x0)
+      14:	*(u8 *)(r1 + 0x2) = r2
+      15:	r0 = 0x2
+
+0000000000000080 <LBB0_4>:
+; }
+      16:	exit

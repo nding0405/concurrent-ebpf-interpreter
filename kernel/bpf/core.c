@@ -1867,14 +1867,6 @@ struct bpf_interp_batch {
 	unsigned int count;
 };
 
-/* This is used to record the effect of a memory access instruction. */
-struct bpf_interp_effect {
-	unsigned long address;
-	u64 value;
-	u32 size;
-	bool write;
-};
-
 /* Check whether this a private memory access.
  * The private memory includes: stack, context, and packet. */
 static bool bpf_interp_private(unsigned long address, const void *stack, u32 stack_size,
@@ -1889,10 +1881,11 @@ static bool bpf_interp_private(unsigned long address, const void *stack, u32 sta
 
 /**
  * bpf_interp_trace: Record the trace. It will be recorded after every instruction.
- * Also, if it is a shared memory access, we also record the effect.
+ * Also, if it is a shared memory access, we record the effect as well.
  * @batch: Records waiting to be written.
  * @insn: Instruction just ran.
  * @before: Timestamp taken before @insn.
+ * @after: Timestamp taken after @insn.
  * @regs: BPF registers for the exit snapshot.
  * @stack: Start of the allocated interpreter stack.
  * @stack_size: Number of bytes in the BPF stack.
@@ -1900,25 +1893,24 @@ static bool bpf_interp_private(unsigned long address, const void *stack, u32 sta
  * @effect: Memory access performed by @insn, if any.
  */
 static void bpf_interp_trace(struct bpf_interp_batch *batch,
-			     const struct bpf_insn *insn, u64 before,
+			     const struct bpf_insn *insn, u64 before, u64 after,
 			     const u64 *regs, const void *stack, unsigned int stack_size,
 			     const struct xdp_buff *xdp,
 			     const struct bpf_interp_effect *effect)
 {
-	u64 after = ktime_get_raw_fast_ns();
 	u64 inst = get_unaligned((const u64 *)insn);
 	bool exiting = insn->code == (BPF_JMP | BPF_EXIT);
+	struct bpf_interp_effect shared = {};
 
+	if (effect->size &&
+	    !bpf_interp_private(effect->address, stack, stack_size, xdp))
+		shared = *effect;
 	batch->records[batch->count++] = (struct bpf_interp_record) {
 		.inst = inst,
 		.before = before,
 		.after = after,
+		.effect = shared,
 	};
-	// If it is a shared memory, record the effect.
-	if (effect->size && trace_bpf_interp_shared_enabled() &&
-	    !bpf_interp_private(effect->address, stack, stack_size, xdp))
-		trace_bpf_interp_shared(inst, before, after, effect->address,
-					effect->size, effect->value, effect->write);
 
 	/* Write when full. On EXIT, write the last batch and a snapshot. */
 	if (batch->count == BUF_SIZE || exiting) {
@@ -1982,8 +1974,11 @@ static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn,
 
 	trace_batch.count = 0;
 
-#define TRACE_AFTER() bpf_interp_trace(&trace_batch, trace_insn, before, \
-				       regs, stack, stack_size, xdp, &effect)
+#define TRACE_AFTER() ({ \
+	u64 trace_after = ktime_get_raw_fast_ns(); \
+	bpf_interp_trace(&trace_batch, trace_insn, before, trace_after, \
+			 regs, stack, stack_size, xdp, &effect); \
+})
 #define CONT	 ({ TRACE_AFTER(); insn++; goto select_insn; })
 #define CONT_JMP CONT
 

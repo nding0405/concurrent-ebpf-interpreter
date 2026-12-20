@@ -5,10 +5,18 @@
 #ifndef _TRACE_BPF_INTERPRETER_H
 #include <linux/trace_seq.h>
 
+struct bpf_interp_effect {
+	unsigned long address;
+	u64 value;
+	u32 size;
+	u32 write;
+};
+
 struct bpf_interp_record {
 	u64 inst;
 	u64 before;
 	u64 after;
+	struct bpf_interp_effect effect;
 };
 
 static inline const char *bpf_interp_records_seq(struct trace_seq *p,
@@ -22,6 +30,11 @@ static inline const char *bpf_interp_records_seq(struct trace_seq *p,
 		memcpy(&record, records + off, sizeof(record));
 		trace_seq_printf(p, "%sbpf_interp inst=%016llx tid=%d before=%llu after=%llu",
 				 off ? "\n" : "", record.inst, tid, record.before, record.after);
+		if (record.effect.size)
+			trace_seq_printf(p, " shared=%s address=0x%lx size=%u value=0x%llx",
+					 record.effect.write ? "write" : "read",
+					 record.effect.address, record.effect.size,
+					 record.effect.value);
 	}
 	trace_seq_putc(p, 0);
 	return text;
@@ -72,39 +85,6 @@ TRACE_EVENT(bpf_interp_insn,
 
 	TP_printk("%s", bpf_interp_records_seq(p, __get_dynamic_array(records),
 		  __get_dynamic_array_len(records), __entry->ent.pid))
-);
-
-TRACE_EVENT(bpf_interp_shared,
-
-	TP_PROTO(u64 inst, u64 before, u64 after,
-		 unsigned long address, u32 size, u64 value, bool write),
-
-	TP_ARGS(inst, before, after, address, size, value, write),
-
-	TP_STRUCT__entry(
-		__field(u64, inst)
-		__field(u64, before)
-		__field(u64, after)
-		__field(unsigned long, address)
-		__field(u32, size)
-		__field(u64, value)
-		__field(bool, write)
-	),
-
-	TP_fast_assign(
-		__entry->inst = inst;
-		__entry->before = before;
-		__entry->after = after;
-		__entry->address = address;
-		__entry->size = size;
-		__entry->value = value;
-		__entry->write = write;
-	),
-
-	TP_printk("inst=%016llx tid=%d before=%llu after=%llu address=0x%lx size=%u value=0x%llx write=%d",
-		  __entry->inst, __entry->ent.pid, __entry->before,
-		  __entry->after, __entry->address,
-		  __entry->size, __entry->value, __entry->write)
 );
 
 // It prints the stack memory (scratch space) and the registers into

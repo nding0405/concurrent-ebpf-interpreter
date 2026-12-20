@@ -10,7 +10,6 @@
 struct input {
 	const unsigned char *packet;
 	unsigned int packet_size;
-	struct __sk_buff skb;
 };
 struct invocation {
 	const struct input *input;
@@ -32,7 +31,6 @@ struct output {
 	const char *header_indent, *byte_indent;
 };
 
-/* Program dumps supply a separate binary image. Packets and maps use the displayed bytes. */
 static void write_bytes(const struct output *out, const unsigned char *data, size_t n, const void *raw_image) {
 	if (out->raw) CHECK(fwrite(raw_image ? raw_image : data, 1, n, out->raw) == n);
 	for (size_t i = 0; i < n; i++) {
@@ -60,7 +58,6 @@ static void write_maps(const struct output *out, struct bpf_object *obj) {
 	}
 }
 
-/* The first query sizes the buffers. The second reads the instructions and referenced map IDs. */
 static void write_program(const struct output *out, struct bpf_program *prog) {
 	struct bpf_prog_info info = {};
 	__u32 len = sizeof(info);
@@ -83,7 +80,6 @@ static void write_program(const struct output *out, struct bpf_program *prog) {
 	free(code);
 }
 
-/* Bind suite programs and give each invocation its own packet output buffer. */
 static void prepare_invocations(struct bpf_object *suite, const char *suite_path) {
 	for (size_t i = 0; i < invocation_count; i++) {
 		struct invocation *v = &invocations[i];
@@ -96,10 +92,6 @@ static void prepare_invocations(struct bpf_object *suite, const char *suite_path
 			.data_out = malloc(input->packet_size), .data_size_out = input->packet_size,
 		};
 		CHECK(v->test.data_out);
-		if (v->input && bpf_program__type(v->program) == BPF_PROG_TYPE_SOCKET_FILTER) {
-			v->test.ctx_in = &input->skb;
-			v->test.ctx_size_in = sizeof(input->skb);
-		}
 	}
 }
 
@@ -110,7 +102,6 @@ static void write_initial_state(struct bpf_object *suite, const char *suite_path
 	size_t program_count = 0;
 	for (size_t i = 0; i < invocation_count; i++) {
 		struct invocation *v = &invocations[i];
-		/* Emit bytecode once per program. Later invocations refer back to its first use. */
 		size_t first = 0;
 		while (first < i && invocations[first].program != v->program) first++;
 		v->program_id = first == i ? ++program_count : invocations[first].program_id;
@@ -131,7 +122,6 @@ static void write_initial_state(struct bpf_object *suite, const char *suite_path
 }
 
 static void run_invocations(void) {
-	/* run.sh opens the trace marker on fd 3 and matches each exit to its worker TID. */
 	CHECK(dprintf(3, "BPF_HARNESS_BEGIN\n") > 0);
 	#pragma omp parallel num_threads(invocation_count)
 	{
@@ -154,7 +144,6 @@ static void write_final_state(struct bpf_object *suite) {
 	}
 	CHECK(!ferror(stdout) && !fclose(stdout));
 }
-// arguments: <dump_path> <raw_path> <obj_path>
 int main(int, char **argv) {
 	const char *obj_path = argv[3];
 	struct bpf_object *suite = bpf_object__open_file(obj_path, NULL);
